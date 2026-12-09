@@ -20,7 +20,7 @@ jobs:
         uses: google-github-actions/auth@v3
         with:
           project_id: beca-15
-          workload_identity_provider: projects/<693054544924>/locations/global/workloadIdentityPools/github-pool/providers/github-provider
+          workload_identity_provider: projects/693054544924/locations/global/workloadIdentityPools/github-pool/providers/github-provider
           service_account: github-actions-sa@beca-15.iam.gserviceaccount.com
 
       - name: Set up Google Cloud SDK
