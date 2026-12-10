@@ -14,7 +14,6 @@ RUN pip install --upgrade pip && \
     pip install -r requirements.txt
 
 COPY --chown=appuser:appgroup *.py ./
-COPY --chown=appuser:appgroup main.py .
 
 USER appuser
 

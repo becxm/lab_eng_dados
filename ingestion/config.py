@@ -19,7 +19,7 @@ class PipelineConfig:
         if not bucket_name:
             raise EnvironmentError("A variável de ambiente 'GCS_BUCKET_NAME' é obrigatória.")
 
-        start_date_str = os.environ.get("START_DATE", "2024-01").strip()
+        start_date_str = os.environ.get("START_DATE", "2026-01").strip()
         try:
             start_date = datetime.strptime(start_date_str, "%Y-%m")
         except ValueError as exc:

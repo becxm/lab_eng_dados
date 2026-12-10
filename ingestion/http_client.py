@@ -22,7 +22,7 @@ class ResilientHTTPClient:
         session.headers.update({"User-Agent": "NYC-TLC-Ingestion-Pipeline/1.0"})
 
         retry_strategy = Retry(
-            total=4,
+            total=3,
             backoff_factor=2, 
             status_forcelist=[429, 500, 502, 503, 504],
             allowed_methods=["GET", "HEAD"],
