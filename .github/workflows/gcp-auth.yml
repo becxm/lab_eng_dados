@@ -1,0 +1,30 @@
+name: Connect to GCP
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  auth-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          project_id: beca-15
+          workload_identity_provider: projects/693054544924/locations/global/workloadIdentityPools/github-pool/providers/github-provider
+          service_account: github-actions-sa@beca-15.iam.gserviceaccount.com
+
+      - name: Set up Google Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Verify active account
+        run: gcloud auth list
