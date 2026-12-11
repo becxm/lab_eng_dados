@@ -5,9 +5,7 @@ on:
     branches:
       - main
     paths:
-      - "main.py"
-      - "Dockerfile"
-      - "requirements.txt"
+      - "orchestrator/**"
       - ".github/workflows/orchestrator.yml"
   workflow_dispatch:
     inputs:
@@ -63,7 +61,7 @@ jobs:
         id: deploy_run
         run: |
           gcloud run deploy "${{ env.SERVICE_NAME }}" \
-            --source . \
+            --source orchestrator \
             --region "${{ env.REGION }}" \
             --project "${{ env.PROJECT_ID }}" \
             --platform managed \
