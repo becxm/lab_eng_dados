@@ -1,7 +1,7 @@
 -- ============================================================================
 -- BRONZE ATUALIZADA: Taxi Zone Lookup + 4 Eras de Yellow Taxi + sp_sync_bronze
--- Projeto: beca (ID: beca-15) 
--- Dataset: rebeca_bronze 
+-- Projeto: beca (ID: beca-15)
+-- Dataset: rebeca_bronze
 -- Bucket: gs://lab_eng_dados
 -- ============================================================================
 
@@ -22,22 +22,24 @@ BEGIN
   DECLARE v_uris_2016_taxi_zones STRING;
   DECLARE v_uris_2025_cbd_congestion STRING;
 
-  -- ERA 1 (2009_legacy): 2009 a 2014
+  -- ERA 1 (2009_legacy): 2009 a 2014 (mes=01..12)
   SET v_uris_2009_legacy = (
     SELECT STRING_AGG(
-      FORMAT("'gs://lab_eng_dados/raw/yellow_taxi/ano=%d/*/*.parquet'", y),
+      FORMAT("'gs://lab_eng_dados/raw/yellow_taxi/ano=%d/mes=%02d/*.parquet'", y, m),
       ', '
     )
     FROM UNNEST(GENERATE_ARRAY(2009, 2014)) AS y
+    CROSS JOIN UNNEST(GENERATE_ARRAY(1, 12)) AS m
   );
 
   -- ERA 2 (2015_improvement): Jan/2015 a Jun/2016
   SET v_uris_2015_improvement = (
     SELECT STRING_AGG(uri, ', ')
     FROM (
-      SELECT "'gs://lab_eng_dados/raw/yellow_taxi/ano=2015/*/*.parquet'" AS uri
+      SELECT FORMAT("'gs://lab_eng_dados/raw/yellow_taxi/ano=2015/mes=%02d/*.parquet'", m) AS uri
+      FROM UNNEST(GENERATE_ARRAY(1, 12)) AS m
       UNION ALL
-      SELECT FORMAT("'gs://lab_eng_dados/raw/yellow_taxi/ano=2016/mes=%02d/*.parquet'", m)
+      SELECT FORMAT("'gs://lab_eng_dados/raw/yellow_taxi/ano=2016/mes=%02d/*.parquet'", m) AS uri
       FROM UNNEST(GENERATE_ARRAY(1, 6)) AS m
     )
   );
@@ -49,74 +51,92 @@ BEGIN
       SELECT FORMAT("'gs://lab_eng_dados/raw/yellow_taxi/ano=2016/mes=%02d/*.parquet'", m) AS uri
       FROM UNNEST(GENERATE_ARRAY(7, 12)) AS m
       UNION ALL
-      SELECT FORMAT("'gs://lab_eng_dados/raw/yellow_taxi/ano=%d/*/*.parquet'", y)
+      SELECT FORMAT("'gs://lab_eng_dados/raw/yellow_taxi/ano=%d/mes=%02d/*.parquet'", y, m) AS uri
       FROM UNNEST(GENERATE_ARRAY(2017, 2024)) AS y
+      CROSS JOIN UNNEST(GENERATE_ARRAY(1, 12)) AS m
     )
   );
 
   -- ERA 4 (2025_cbd_congestion): Jan/2025 em diante
   SET v_uris_2025_cbd_congestion = (
     SELECT STRING_AGG(
-      FORMAT("'gs://lab_eng_dados/raw/yellow_taxi/ano=%d/*/*.parquet'", y),
+      FORMAT("'gs://lab_eng_dados/raw/yellow_taxi/ano=%d/mes=%02d/*.parquet'", y, m),
       ', '
     )
     FROM UNNEST(GENERATE_ARRAY(2025, EXTRACT(YEAR FROM CURRENT_DATE()) + 2)) AS y
+    CROSS JOIN UNNEST(GENERATE_ARRAY(1, 12)) AS m
   );
 
   -- Cria/atualiza Era 1: 2009_legacy
   IF v_uris_2009_legacy IS NOT NULL THEN
-    EXECUTE IMMEDIATE FORMAT("""
-      CREATE OR REPLACE EXTERNAL TABLE `beca-15.rebeca_bronze.yellow_trips_2009_legacy`
-      WITH PARTITION COLUMNS (ano INT64, mes INT64)
-      OPTIONS (
-        format = 'PARQUET',
-        uris = [%s],
-        hive_partition_uri_prefix = 'gs://lab_eng_dados/raw/yellow_taxi',
-        require_hive_partition_filter = FALSE
-      )
-    """, v_uris_2009_legacy);
+    BEGIN
+      EXECUTE IMMEDIATE FORMAT("""
+        CREATE OR REPLACE EXTERNAL TABLE `beca-15.rebeca_bronze.yellow_trips_2009_legacy`
+        WITH PARTITION COLUMNS (ano INT64, mes INT64)
+        OPTIONS (
+          format = 'PARQUET',
+          uris = [%s],
+          hive_partition_uri_prefix = 'gs://lab_eng_dados/raw/yellow_taxi',
+          require_hive_partition_filter = FALSE
+        )
+      """, v_uris_2009_legacy);
+    EXCEPTION WHEN ERROR THEN
+      SELECT 1;
+    END;
   END IF;
 
   -- Cria/atualiza Era 2: 2015_improvement
   IF v_uris_2015_improvement IS NOT NULL THEN
-    EXECUTE IMMEDIATE FORMAT("""
-      CREATE OR REPLACE EXTERNAL TABLE `beca-15.rebeca_bronze.yellow_trips_2015_improvement`
-      WITH PARTITION COLUMNS (ano INT64, mes INT64)
-      OPTIONS (
-        format = 'PARQUET',
-        uris = [%s],
-        hive_partition_uri_prefix = 'gs://lab_eng_dados/raw/yellow_taxi',
-        require_hive_partition_filter = FALSE
-      )
-    """, v_uris_2015_improvement);
+    BEGIN
+      EXECUTE IMMEDIATE FORMAT("""
+        CREATE OR REPLACE EXTERNAL TABLE `beca-15.rebeca_bronze.yellow_trips_2015_improvement`
+        WITH PARTITION COLUMNS (ano INT64, mes INT64)
+        OPTIONS (
+          format = 'PARQUET',
+          uris = [%s],
+          hive_partition_uri_prefix = 'gs://lab_eng_dados/raw/yellow_taxi',
+          require_hive_partition_filter = FALSE
+        )
+      """, v_uris_2015_improvement);
+    EXCEPTION WHEN ERROR THEN
+      SELECT 1;
+    END;
   END IF;
 
   -- Cria/atualiza Era 3: 2016_taxi_zones
   IF v_uris_2016_taxi_zones IS NOT NULL THEN
-    EXECUTE IMMEDIATE FORMAT("""
-      CREATE OR REPLACE EXTERNAL TABLE `beca-15.rebeca_bronze.yellow_trips_2016_taxi_zones`
-      WITH PARTITION COLUMNS (ano INT64, mes INT64)
-      OPTIONS (
-        format = 'PARQUET',
-        uris = [%s],
-        hive_partition_uri_prefix = 'gs://lab_eng_dados/raw/yellow_taxi',
-        require_hive_partition_filter = FALSE
-      )
-    """, v_uris_2016_taxi_zones);
+    BEGIN
+      EXECUTE IMMEDIATE FORMAT("""
+        CREATE OR REPLACE EXTERNAL TABLE `beca-15.rebeca_bronze.yellow_trips_2016_taxi_zones`
+        WITH PARTITION COLUMNS (ano INT64, mes INT64)
+        OPTIONS (
+          format = 'PARQUET',
+          uris = [%s],
+          hive_partition_uri_prefix = 'gs://lab_eng_dados/raw/yellow_taxi',
+          require_hive_partition_filter = FALSE
+        )
+      """, v_uris_2016_taxi_zones);
+    EXCEPTION WHEN ERROR THEN
+      SELECT 1;
+    END;
   END IF;
 
   -- Cria/atualiza Era 4: 2025_cbd_congestion
   IF v_uris_2025_cbd_congestion IS NOT NULL THEN
-    EXECUTE IMMEDIATE FORMAT("""
-      CREATE OR REPLACE EXTERNAL TABLE `beca-15.rebeca_bronze.yellow_trips_2025_cbd_congestion`
-      WITH PARTITION COLUMNS (ano INT64, mes INT64)
-      OPTIONS (
-        format = 'PARQUET',
-        uris = [%s],
-        hive_partition_uri_prefix = 'gs://lab_eng_dados/raw/yellow_taxi',
-        require_hive_partition_filter = FALSE
-      )
-    """, v_uris_2025_cbd_congestion);
+    BEGIN
+      EXECUTE IMMEDIATE FORMAT("""
+        CREATE OR REPLACE EXTERNAL TABLE `beca-15.rebeca_bronze.yellow_trips_2025_cbd_congestion`
+        WITH PARTITION COLUMNS (ano INT64, mes INT64)
+        OPTIONS (
+          format = 'PARQUET',
+          uris = [%s],
+          hive_partition_uri_prefix = 'gs://lab_eng_dados/raw/yellow_taxi',
+          require_hive_partition_filter = FALSE
+        )
+      """, v_uris_2025_cbd_congestion);
+    EXCEPTION WHEN ERROR THEN
+      SELECT 1;
+    END;
   END IF;
 END;
 
