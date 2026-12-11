@@ -1,0 +1,67 @@
+name: Atualizar tabelas automaticamente
+
+on:
+  schedule:
+    # Executa todo dia às 09:00 UTC (06:00 no horário de Brasília, UTC-3)
+    - cron: '0 9 * * *'
+  workflow_dispatch:
+    inputs:
+      start_date:
+        description: 'Data inicial (YYYY-MM-DD) - opcional'
+        required: false
+        default: ''
+      end_date:
+        description: 'Data final (YYYY-MM-DD) - opcional'
+        required: false
+        default: ''
+      run_all:
+        description: 'Processar meses existentes automaticamente (true/false)'
+        required: false
+        default: 'true'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  atualizar-tabelas:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar código do repositório
+        uses: actions/checkout@v4
+
+      - name: Autenticar no Google Cloud (OIDC)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Configurar gcloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Instalar dependências
+        run: pip install -r requirements.txt
+
+      - name: Disparar atualização no Cloud Run (nyc-tlc-orchestrator)
+        env:
+          SERVICE_NAME: nyc-tlc-orchestrator
+          REGION: us-central1
+          START_DATE: ${{ github.event.inputs.start_date }}
+          END_DATE: ${{ github.event.inputs.end_date }}
+          RUN_ALL: ${{ github.event.inputs.run_all }}
+        run: |
+          set -e
+          SERVICE_URL=$(gcloud run services describe "$SERVICE_NAME" \
+            --region "$REGION" \
+            --format="value(status.url)")
+          TOKEN=$(gcloud auth print-identity-token)
+
+          curl -fsS -X POST "$SERVICE_URL/" \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Content-Type: application/json" \
+            -d "{\"sync_bronze\": true, \"run_all\": ${RUN_ALL:-true}, \"start\": \"${START_DATE}\", \"end\": \"${END_DATE}\"}"
