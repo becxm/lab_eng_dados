@@ -1,0 +1,103 @@
+name: NYC TLC Orchestrator CI/CD & Manual Trigger
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "orchestrator/**"
+      - ".github/workflows/orchestrator.yml"
+  workflow_dispatch:
+    inputs:
+      start_date:
+        description: "Data inicial (YYYY-MM-DD)"
+        required: true
+        type: string
+        default: "2025-01-01"
+      end_date:
+        description: "Data final (YYYY-MM-DD)"
+        required: true
+        type: string
+        default: "2025-01-31"
+      run_async:
+        description: "Executar em segundo plano no Cloud Run (true/false)"
+        required: true
+        type: choice
+        options:
+          - "true"
+          - "false"
+        default: "true"
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  PROJECT_ID: beca-15
+  REGION: us-central1
+  SERVICE_NAME: nyc-tlc-orchestrator
+  BUCKET_NAME: lab_eng_dados
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    outputs:
+      service_url: ${{ steps.deploy_run.outputs.url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy to Cloud Run
+        id: deploy_run
+        run: |
+          gcloud run deploy "${{ env.SERVICE_NAME }}" \
+            --source orchestrator \
+            --region "${{ env.REGION }}" \
+            --project "${{ env.PROJECT_ID }}" \
+            --platform managed \
+            --timeout 900 \
+            --no-cpu-throttling \
+            --allow-unauthenticated \
+            --set-env-vars "BQ_PROJECT_ID=${{ env.PROJECT_ID }},BQ_LOCATION=${{ env.REGION }},GCS_BUCKET_NAME=${{ env.BUCKET_NAME }}"
+
+          SERVICE_URL=$(gcloud run services describe "${{ env.SERVICE_NAME }}" \
+            --region "${{ env.REGION }}" \
+            --project "${{ env.PROJECT_ID }}" \
+            --format="value(status.url)")
+          echo "url=${SERVICE_URL}" >> "$GITHUB_OUTPUT"
+          echo "Service URL: ${SERVICE_URL}"
+
+  trigger-period:
+    needs: deploy
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call /ingest-range for selected period
+        run: |
+          BASE_URL="${{ needs.deploy.outputs.service_url }}"
+          if [ -z "$BASE_URL" ]; then
+            BASE_URL="${{ vars.CLOUD_RUN_URL }}"
+          fi
+          if [ -z "$BASE_URL" ]; then
+            echo "URL do Cloud Run não encontrada."
+            exit 1
+          fi
+
+          curl -sS -f -X POST "${BASE_URL%/}/ingest-range" \
+            -H "Content-Type: application/json" \
+            -d "{
+              \"start\": \"${{ inputs.start_date }}\",
+              \"end\": \"${{ inputs.end_date }}\",
+              \"run_pipeline\": true,
+              \"async\": ${{ inputs.run_async }}
+            }"
