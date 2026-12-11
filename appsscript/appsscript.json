@@ -1,0 +1,22 @@
+{
+    "timeZone": "America/Sao_Paulo",
+    "dependencies": {
+        "enabledAdvancedServices": [
+            {
+                "userSymbol": "BigQuery",
+                "version": "v2",
+                "serviceId": "bigquery"
+            }
+        ]
+    },
+    "exceptionLogging": "STACKDRIVER",
+    "runtimeVersion": "V8",
+    "dataStudio": {
+        "name": "Yellow Taxi Orchestrator Connector",
+        "company": "Lab DA Academy",
+        "logoUrl": "https://www.gstatic.com/images/branding/product/1x/looker_studio_48dp.png",
+        "addonUrl": "https://lookerstudio.google.com/",
+        "supportUrl": "https://lookerstudio.google.com/",
+        "description": "Conector do Looker Studio para consultar a tabela yellow_trips_gold_obt filtrada pelo período selecionado."
+    }
+}
