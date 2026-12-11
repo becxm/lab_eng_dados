@@ -33,9 +33,10 @@ jobs:
         run: |
           set -euo pipefail
           bq query --project_id="${{ env.PROJECT_ID }}" --location="${{ env.REGION }}" --use_legacy_sql=false '
+            DECLARE v_sql STRING;
+
             CALL `beca-15.rebeca_bronze.sp_sync_bronze`();
 
-            DECLARE v_sql STRING;
             SET v_sql = (
               SELECT STRING_AGG(
                 FORMAT(
