@@ -1,4 +1,4 @@
-name: Atualizar tabelas automaticamente
+name: medallion_update
 
 on:
   schedule:
