@@ -1,7 +1,7 @@
 -- ============================================================================
 -- SILVER ATUALIZADA: Percorre APENAS os meses realmente existentes na Bronze
 -- Projeto: beca-15 
--- Dataset origem: rebeca_bronze 
+-- Dataset origem: rebeca_bronze  
 -- Dataset destino: rebeca_silver
 -- ============================================================================
 
