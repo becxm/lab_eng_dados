@@ -11,9 +11,13 @@
     },
     "exceptionLogging": "STACKDRIVER",
     "runtimeVersion": "V8",
+    "oauthScopes": [
+        "https://www.googleapis.com/auth/bigquery",
+        "https://www.googleapis.com/auth/script.external_request"
+    ],
     "dataStudio": {
         "name": "Yellow Taxi Orchestrator Connector",
-        "company": "Lab DA Academy",
+        "company": "lab_eng_dados",
         "logoUrl": "https://www.gstatic.com/images/branding/product/1x/looker_studio_48dp.png",
         "addonUrl": "https://lookerstudio.google.com/",
         "supportUrl": "https://lookerstudio.google.com/",

@@ -1,7 +1,11 @@
 const BQ_PROJECT_ID = "beca-15";
 const BQ_LOCATION = "us-central1";
 const BQ_TABLE_FQN = "`beca-15.rebeca_gold.yellow_trips_gold_obt`";
-const ORCHESTRATOR_URL = "https://URL-DO-SEU-CLOUD-RUN/ingest-range";
+const ORCHESTRATOR_URL = "https://nyc-tlc-orchestrator-oa62ztprqq-uc.a.run.app/ingest-range";
+
+function isAdminUser() {
+  return true;
+}
 
 function getAuthType() {
   const cc = DataStudioApp.createCommunityConnector();
@@ -60,19 +64,12 @@ function getSchema(request) {
 }
 
 function toIsoDate_(yyyymmdd) {
-  if (!yyyymmdd) {
-    return yyyymmdd;
-  }
+  if (!yyyymmdd) return yyyymmdd;
   const clean = String(yyyymmdd).trim();
   if (clean.length === 8 && /^\d{8}$/.test(clean)) {
     return clean.slice(0, 4) + "-" + clean.slice(4, 6) + "-" + clean.slice(6, 8);
   }
   return clean.slice(0, 10);
-}
-
-function extractAudience_(url) {
-  const match = String(url || "").match(/^(https?:\/\/[^/]+)/i);
-  return match ? match[1] : url;
 }
 
 function triggerOrchestrator_(startDateRaw, endDateRaw) {
@@ -93,9 +90,6 @@ function triggerOrchestrator_(startDateRaw, endDateRaw) {
   cache.put(cacheKey, "1", 120);
 
   try {
-    const audience = extractAudience_(ORCHESTRATOR_URL);
-    const idToken = ScriptApp.getIdentityToken(audience);
-
     const payload = {
       start: startIso,
       end: endIso,
@@ -108,9 +102,6 @@ function triggerOrchestrator_(startDateRaw, endDateRaw) {
     const response = UrlFetchApp.fetch(ORCHESTRATOR_URL, {
       method: "post",
       contentType: "application/json",
-      headers: {
-        Authorization: "Bearer " + idToken
-      },
       payload: JSON.stringify(payload),
       muteHttpExceptions: true
     });
