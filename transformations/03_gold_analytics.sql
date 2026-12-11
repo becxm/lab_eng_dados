@@ -1,6 +1,7 @@
 -- ============================================================================
--- GOLD ATUALIZADA: Traduções Descritivas por Extenso + Analíticas (Q2, Q3, Q4, Q6)
--- Projeto: beca-15 | Origens: rebeca_silver.yellow_trips_refined e rebeca_bronze.taxi_zone_lookup
+-- GOLD ATUALIZADA: Processa APENAS os meses existentes na Silver
+-- Projeto: beca-15
+-- Origens: rebeca_silver.yellow_trips_refined e rebeca_bronze.taxi_zone_lookup
 -- ============================================================================
 
 CREATE SCHEMA IF NOT EXISTS `beca-15.rebeca_gold`;
@@ -60,41 +61,53 @@ CREATE TABLE IF NOT EXISTS `beca-15.rebeca_gold.yellow_trips_gold_obt` (
 PARTITION BY pickup_date
 CLUSTER BY payment_type, pickup_location_id, dropoff_location_id;
 
--- 2. Procedure incremental e idempotente da Gold por intervalo de datas
+-- 2. Procedure incremental e idempotente da Gold: percorre APENAS os meses da Silver
 CREATE OR REPLACE PROCEDURE `beca-15.rebeca_gold.sp_build_gold_range`(
   p_start_date DATE,
-  p_end_date DATE    
+  p_end_date DATE
 )
 BEGIN
   DECLARE v_ano INT64;
   DECLARE v_mes INT64;
   DECLARE v_source_ym STRING;
-  DECLARE v_start_part DATE;
-  DECLARE v_end_part DATE;
+  DECLARE v_month_start DATE;
+  DECLARE v_month_end DATE;
+
+  -- Descobre apenas os meses (YYYY-MM) que já existem na Silver
+  CREATE TEMP TABLE temp_silver_months AS
+  SELECT DISTINCT
+    source_year_month,
+    SAFE_CAST(SPLIT(source_year_month, '-')[SAFE_OFFSET(0)] AS INT64) AS ano,
+    SAFE_CAST(SPLIT(source_year_month, '-')[SAFE_OFFSET(1)] AS INT64) AS mes
+  FROM `beca-15.rebeca_silver.yellow_trips_refined`
+  WHERE source_year_month IS NOT NULL
+    AND (p_start_date IS NULL OR DATE(
+      SAFE_CAST(SPLIT(source_year_month, '-')[SAFE_OFFSET(0)] AS INT64),
+      SAFE_CAST(SPLIT(source_year_month, '-')[SAFE_OFFSET(1)] AS INT64),
+      1
+    ) >= DATE_TRUNC(p_start_date, MONTH))
+    AND (p_end_date IS NULL OR DATE(
+      SAFE_CAST(SPLIT(source_year_month, '-')[SAFE_OFFSET(0)] AS INT64),
+      SAFE_CAST(SPLIT(source_year_month, '-')[SAFE_OFFSET(1)] AS INT64),
+      1
+    ) <= DATE_TRUNC(p_end_date, MONTH));
 
   FOR item IN (
-    SELECT
-      EXTRACT(YEAR FROM mes_ref) AS ano,
-      EXTRACT(MONTH FROM mes_ref) AS mes
-    FROM UNNEST(
-      GENERATE_DATE_ARRAY(
-        DATE_TRUNC(p_start_date, MONTH),
-        DATE_TRUNC(p_end_date, MONTH),
-        INTERVAL 1 MONTH
-      )
-    ) AS mes_ref
-    ORDER BY mes_ref ASC
+    SELECT source_year_month, ano, mes
+    FROM temp_silver_months
+    WHERE ano IS NOT NULL AND mes BETWEEN 1 AND 12
+    ORDER BY ano ASC, mes ASC
   ) DO
+    SET v_source_ym = item.source_year_month;
     SET v_ano = item.ano;
     SET v_mes = item.mes;
-    SET v_source_ym = FORMAT('%04d-%02d', v_ano, v_mes);
-    SET v_start_part = DATE_SUB(DATE(v_ano, v_mes, 1), INTERVAL 1 DAY);
-    SET v_end_part = DATE_ADD(LAST_DAY(DATE(v_ano, v_mes, 1)), INTERVAL 1 DAY);
+    SET v_month_start = DATE(v_ano, v_mes, 1);
+    SET v_month_end = LAST_DAY(v_month_start, MONTH);
 
     -- Idempotência: remove apenas o mês processado antes de inserir novamente
     DELETE FROM `beca-15.rebeca_gold.yellow_trips_gold_obt`
-    WHERE pickup_date BETWEEN v_start_part AND v_end_part
-      AND source_year_month = v_source_ym;
+    WHERE source_year_month = v_source_ym
+      AND pickup_date BETWEEN DATE_SUB(v_month_start, INTERVAL 1 DAY) AND DATE_ADD(v_month_end, INTERVAL 1 DAY);
 
     INSERT INTO `beca-15.rebeca_gold.yellow_trips_gold_obt` (
       trip_id,
@@ -150,8 +163,8 @@ BEGIN
     WITH silver_filtered AS (
       SELECT *
       FROM `beca-15.rebeca_silver.yellow_trips_refined`
-      WHERE pickup_date BETWEEN v_start_part AND v_end_part
-        AND source_year_month = v_source_ym
+      WHERE source_year_month = v_source_ym
+        AND pickup_date BETWEEN DATE_SUB(v_month_start, INTERVAL 1 DAY) AND DATE_ADD(v_month_end, INTERVAL 1 DAY)
     ),
     translated AS (
       SELECT
@@ -342,4 +355,10 @@ BEGIN
   LIMIT 5;
 END;
 
--- CALL `beca-15.rebeca_gold.sp_build_gold_range`(DATE '2022-01-01', DATE '2022-01-31');
+-- 3. Atalho sem argumentos para processar tudo o que estiver na Silver
+CREATE OR REPLACE PROCEDURE `beca-15.rebeca_gold.sp_build_gold_all`()
+BEGIN
+  CALL `beca-15.rebeca_gold.sp_build_gold_range`(NULL, NULL);
+END;
+
+-- CALL `beca-15.rebeca_gold.sp_build_gold_all`();
