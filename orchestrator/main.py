@@ -43,8 +43,9 @@ def _resolve_date_range(
     mes_inicio: int | None,
     ano_fim: int | None,
     mes_fim: int | None,
-) -> tuple[str, str]:
-  """Retorna (start_date, end_date) no formato YYYY-MM-DD para o range."""
+    run_all: bool = False,
+) -> tuple[str | None, str | None]:
+  """Retorna (start_date, end_date) em YYYY-MM-DD, ou (None, None) para usar meses existentes."""
   if start_str or end_str:
     s_raw = str(start_str or end_str)[:10]
     e_raw = str(end_str or start_str)[:10]
@@ -71,6 +72,9 @@ def _resolve_date_range(
       dt_start, dt_end = dt_end, dt_start
     return dt_start.isoformat(), dt_end.isoformat()
 
+  if run_all:
+    return None, None
+
   hoje = date.today().replace(day=1).isoformat()
   return hoje, hoje
 
@@ -83,6 +87,7 @@ def execute_medallion_pipeline(
     mes_inicio: int | None = None,
     ano_fim: int | None = None,
     mes_fim: int | None = None,
+    run_all: bool = False,
 ) -> dict:
   """Executa Bronze (opcional) -> sp_build_silver_range -> sp_build_gold_range."""
   effective_start, effective_end = _resolve_date_range(
@@ -92,6 +97,7 @@ def execute_medallion_pipeline(
       mes_inicio=mes_inicio,
       ano_fim=ano_fim,
       mes_fim=mes_fim,
+      run_all=run_all,
   )
 
   bq_client = bigquery.Client(project=PROJECT_ID, location=LOCATION)
@@ -107,19 +113,27 @@ def execute_medallion_pipeline(
     ).result()
     executed_calls.append(bronze_sql)
 
-  range_params = [
-      bigquery.ScalarQueryParameter("start_date", "DATE", effective_start),
-      bigquery.ScalarQueryParameter("end_date", "DATE", effective_end),
-  ]
+  if effective_start is None and effective_end is None:
+    silver_sql = f"CALL `{PROJECT_ID}.{SILVER_DATASET}.sp_build_silver_range`(NULL, NULL);"
+    gold_sql = f"CALL `{PROJECT_ID}.{GOLD_DATASET}.sp_build_gold_range`(NULL, NULL);"
+    range_params: list[bigquery.ScalarQueryParameter] = []
+    window_label = "MESES_EXISTENTES_NO_DATASET"
+  else:
+    silver_sql = (
+        f"CALL `{PROJECT_ID}.{SILVER_DATASET}.sp_build_silver_range`"
+        "(DATE(@start_date), DATE(@end_date));"
+    )
+    gold_sql = (
+        f"CALL `{PROJECT_ID}.{GOLD_DATASET}.sp_build_gold_range`"
+        "(DATE(@start_date), DATE(@end_date));"
+    )
+    range_params = [
+        bigquery.ScalarQueryParameter("start_date", "DATE", effective_start),
+        bigquery.ScalarQueryParameter("end_date", "DATE", effective_end),
+    ]
+    window_label = f"{effective_start} -> {effective_end}"
 
-  silver_sql = (
-      f"CALL `{PROJECT_ID}.{SILVER_DATASET}.sp_build_silver_range`"
-      "(@start_date, @end_date);"
-  )
-  print(
-      f"Executando SQL ({LOCATION}) [{effective_start} -> {effective_end}]: {silver_sql}",
-      flush=True,
-  )
+  print(f"Executando SQL ({LOCATION}) [{window_label}]: {silver_sql}", flush=True)
   bq_client.query(
       silver_sql,
       job_config=bigquery.QueryJobConfig(
@@ -130,14 +144,7 @@ def execute_medallion_pipeline(
   ).result()
   executed_calls.append(silver_sql)
 
-  gold_sql = (
-      f"CALL `{PROJECT_ID}.{GOLD_DATASET}.sp_build_gold_range`"
-      "(@start_date, @end_date);"
-  )
-  print(
-      f"Executando SQL ({LOCATION}) [{effective_start} -> {effective_end}]: {gold_sql}",
-      flush=True,
-  )
+  print(f"Executando SQL ({LOCATION}) [{window_label}]: {gold_sql}", flush=True)
   bq_client.query(
       gold_sql,
       job_config=bigquery.QueryJobConfig(
@@ -162,7 +169,7 @@ def health():
 
 @app.route("/", methods=["GET", "POST"])
 def run_pipeline():
-  """Dispara Bronze -> Silver (range) -> Gold (range) no BigQuery."""
+  """Dispara Bronze -> Silver (range/meses existentes) -> Gold (range/meses existentes)."""
   try:
     payload = request.get_json(silent=True) or {}
 
@@ -170,6 +177,11 @@ def run_pipeline():
     if sync_bronze_raw is None:
       sync_bronze_raw = payload.get("sync_bronze", True)
     sync_bronze = _parse_bool(sync_bronze_raw, default=True)
+
+    run_all_raw = request.args.get("run_all")
+    if run_all_raw is None:
+      run_all_raw = payload.get("run_all", False)
+    run_all = _parse_bool(run_all_raw, default=False)
 
     start_str = request.args.get("start") or payload.get("start")
     end_str = request.args.get("end") or payload.get("end")
@@ -188,6 +200,7 @@ def run_pipeline():
           mes_inicio=mes_inicio,
           ano_fim=ano_fim,
           mes_fim=mes_fim,
+          run_all=run_all,
       )
 
     return (
@@ -197,6 +210,7 @@ def run_pipeline():
             "location": LOCATION,
             "bucket": BUCKET_NAME,
             "sync_bronze": sync_bronze,
+            "run_all": run_all,
             "date_window": {
                 "start_date": result["start_date"],
                 "end_date": result["end_date"],
@@ -291,8 +305,10 @@ def ingest_range():
       raw_blob = bucket.blob(raw_path)
 
       if raw_blob.exists():
-        already_present.append(f"{ano}-{mes}")
-        continue
+        raw_blob.reload()
+        if (raw_blob.size or 0) > 0:
+          already_present.append(f"{ano}-{mes}")
+          continue
 
       url = f"{NYC_TLC_BASE_URL}/{file_name}"
       print(f"Baixando sob demanda: {url} -> {raw_path}", flush=True)
@@ -303,8 +319,13 @@ def ingest_range():
               content_type="application/octet-stream",
               rewind=False,
           )
-          downloaded_files.append(raw_path)
-          needs_pipeline = True
+          raw_blob.reload()
+          if (raw_blob.size or 0) > 0:
+            downloaded_files.append(raw_path)
+            needs_pipeline = True
+          else:
+            raw_blob.delete()
+            unavailable_files.append(f"{ano}-{mes} (arquivo vazio)")
         else:
           unavailable_files.append(f"{ano}-{mes} (HTTP {resp.status_code})")
 
