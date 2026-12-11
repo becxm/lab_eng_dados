@@ -2,6 +2,7 @@ const BQ_PROJECT_ID = "beca-15";
 const BQ_LOCATION = "us-central1";
 const BQ_TABLE_FQN = "`beca-15.rebeca_gold.yellow_trips_gold_obt`";
 const ORCHESTRATOR_URL = "https://nyc-tlc-orchestrator-oa62ztprqq-uc.a.run.app/ingest-range";
+const ORCHESTRATOR_CACHE_SECONDS = 15;
 
 function isAdminUser() {
   return true;
@@ -84,10 +85,10 @@ function triggerOrchestrator_(startDateRaw, endDateRaw) {
   const cacheKey = "orchestrator_" + startIso + "_" + endIso;
 
   if (cache.get(cacheKey)) {
-    console.log("Disparo ignorado por cache recente para:", cacheKey);
+    console.log("Disparo ignorado por cache recente (" + ORCHESTRATOR_CACHE_SECONDS + "s) para:", cacheKey);
     return;
   }
-  cache.put(cacheKey, "1", 120);
+  cache.put(cacheKey, "1", ORCHESTRATOR_CACHE_SECONDS);
 
   try {
     const payload = {
@@ -98,6 +99,8 @@ function triggerOrchestrator_(startDateRaw, endDateRaw) {
       run_pipeline: true,
       async: true
     };
+
+    console.log("Enviando POST para orchestrator:", ORCHESTRATOR_URL, JSON.stringify(payload));
 
     const response = UrlFetchApp.fetch(ORCHESTRATOR_URL, {
       method: "post",
@@ -119,6 +122,11 @@ function triggerOrchestrator_(startDateRaw, endDateRaw) {
 
 function getData(request) {
   const cc = DataStudioApp.createCommunityConnector();
+  console.log("getData request:", JSON.stringify({
+    dateRange: request && request.dateRange,
+    fields: (request && request.fields || []).map(function (f) { return f.name; }),
+    scriptParams: request && request.scriptParams
+  }));
 
   const requestedFieldIds = (request.fields || []).map(function (field) {
     return field.name;
@@ -134,15 +142,18 @@ function getData(request) {
       .throwException();
   }
 
-  const startDate = request.dateRange.startDate;
-  const endDate = request.dateRange.endDate;
+  const startIso = toIsoDate_(request.dateRange.startDate);
+  const endIso = toIsoDate_(request.dateRange.endDate);
 
   const selectCols = requestedSchema.map(function (field) {
+    if (field.name === "pickup_date") {
+      return "DATE(pickup_date) AS pickup_date";
+    }
     return field.name;
   });
 
   if (selectCols.length === 0) {
-    selectCols.push("pickup_date");
+    selectCols.push("DATE(pickup_date) AS pickup_date");
   }
 
   const sql =
@@ -150,7 +161,7 @@ function getData(request) {
     selectCols.join(", ") +
     " FROM " +
     BQ_TABLE_FQN +
-    " WHERE pickup_date BETWEEN @start_date AND @end_date";
+    " WHERE DATE(pickup_date) BETWEEN @start_date AND @end_date";
 
   const queryRequest = {
     query: sql,
@@ -160,12 +171,12 @@ function getData(request) {
       {
         name: "start_date",
         parameterType: { type: "DATE" },
-        parameterValue: { value: toIsoDate_(startDate) }
+        parameterValue: { value: startIso }
       },
       {
         name: "end_date",
         parameterType: { type: "DATE" },
-        parameterValue: { value: toIsoDate_(endDate) }
+        parameterValue: { value: endIso }
       }
     ]
   };
@@ -176,7 +187,7 @@ function getData(request) {
   } catch (err) {
     cc.newUserError()
       .setDebugText("Erro ao executar query no BigQuery: " + err.message)
-      .setText("Falha ao consultar o BigQuery (verifique permissões e a cota diária de 25 GB).")
+      .setText("Falha ao consultar o BigQuery (verifique permissões e a cota diária).")
       .throwException();
   }
 
@@ -226,7 +237,8 @@ function getData(request) {
       }
 
       if (field.dataType === "NUMBER") {
-        return Number(rawVal);
+        const num = Number(rawVal);
+        return isNaN(num) ? null : num;
       }
 
       return String(rawVal);
@@ -235,9 +247,17 @@ function getData(request) {
     return { values: values };
   });
 
+  console.log("Consulta Gold concluída. Linhas encontradas:", rows.length, "para", startIso, "->", endIso);
+
   if (rows.length === 0) {
-    triggerOrchestrator_(startDate, endDate);
+    triggerOrchestrator_(startIso, endIso);
   }
+
+  return {
+    schema: requestedSchema,
+    rows: rows
+  };
+}
 
   return {
     schema: requestedSchema,
