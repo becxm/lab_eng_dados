@@ -1,0 +1,6 @@
+{
+  "name": "lab-eng-dados-dataform",
+  "dependencies": {
+    "@dataform/core": "3.0.0"
+  }
+}
